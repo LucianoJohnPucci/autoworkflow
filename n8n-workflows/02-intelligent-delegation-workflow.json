@@ -1,0 +1,240 @@
+{
+  "name": "Intelligent Task Delegation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Every 15 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://api_gateway:3000/api/webhooks/n8n",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"action\": \"bulk_delegate\",\n  \"data\": {\n    \"limit\": 10,\n    \"autoAssign\": true\n  }\n}",
+        "options": {}
+      },
+      "id": "bulk-delegate",
+      "name": "Bulk Delegate Tasks",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.result?.assigned || 0 }}",
+              "operation": "larger",
+              "value2": 0
+            }
+          ]
+        }
+      },
+      "id": "check-assignments",
+      "name": "Any Assignments?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "content": "### Task Delegation Report\n\n**Processed:** {{ $json.result.processed }} tasks\n\n**Successfully Assigned:** {{ $json.result.assigned }} tasks\n\n**Failed:** {{ $json.result.failed }} tasks\n\n---\n\n**Time:** {{ $now.toISO() }}",
+        "options": {}
+      },
+      "id": "log-assignments",
+      "name": "Log Assignments",
+      "type": "n8n-nodes-base.markdown",
+      "typeVersion": 1,
+      "position": [900, 240]
+    },
+    {
+      "parameters": {},
+      "id": "no-action",
+      "name": "No Tasks to Delegate",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [900, 380]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://api_gateway:3000/api/team/workload",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.API_KEY }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "get-workload",
+      "name": "Get Team Workload",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1120, 240]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.summary?.overloadedMembers || 0 }}",
+              "operation": "larger",
+              "value2": 0
+            }
+          ]
+        }
+      },
+      "id": "check-overload",
+      "name": "Any Overloaded?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1340, 240]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "alert",
+              "value": "Team capacity warning: {{ $json.summary.overloadedMembers }} members overloaded"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "capacity-alert",
+      "name": "Capacity Alert",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.2,
+      "position": [1560, 180]
+    }
+  ],
+  "connections": {
+    "Every 15 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Bulk Delegate Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bulk Delegate Tasks": {
+      "main": [
+        [
+          {
+            "node": "Any Assignments?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Assignments?": {
+      "main": [
+        [
+          {
+            "node": "Log Assignments",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Tasks to Delegate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Assignments": {
+      "main": [
+        [
+          {
+            "node": "Get Team Workload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Team Workload": {
+      "main": [
+        [
+          {
+            "node": "Any Overloaded?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Overloaded?": {
+      "main": [
+        [
+          {
+            "node": "Capacity Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "task-management"
+    },
+    {
+      "name": "delegation"
+    },
+    {
+      "name": "ai"
+    }
+  ],
+  "triggerCount": 0,
+  "meta": {
+    "templateId": "intelligent-delegation"
+  }
+}
+

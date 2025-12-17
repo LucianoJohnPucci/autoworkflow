@@ -1,0 +1,207 @@
+# =============================================================================
+# AI-Powered Task Management System - Docker Compose Configuration
+# =============================================================================
+# This file orchestrates all services needed for the task management system:
+# - MongoDB: Primary database for tasks, team members, time blocks
+# - Nextcloud: CalDAV-based calendar for time-blocking
+# - n8n: Workflow automation and AI integration
+# - API Gateway: REST API for all operations
+# =============================================================================
+
+version: '3.8'
+
+services:
+  # ===========================================================================
+  # MongoDB - Primary Database
+  # ===========================================================================
+  # Stores all task data, team members, time blocks, and risk reports.
+  # Uses flexible schema for complex tagging and labeling.
+  mongodb:
+    image: mongo:7.0
+    container_name: task_manager_mongodb
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+      MONGO_INITDB_DATABASE: task_manager
+    volumes:
+      # Persistent data storage
+      - mongodb_data:/data/db
+      # Initialization scripts run on first startup
+      - ./mongo-init:/docker-entrypoint-initdb.d
+    ports:
+      - "27017:27017"
+    networks:
+      - task_manager_network
+    # Health check to ensure MongoDB is ready before dependent services start
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ===========================================================================
+  # Nextcloud - Calendar & Time-Blocking
+  # ===========================================================================
+  # Self-hosted CalDAV server for managing team calendars.
+  # Used for time-blocking and availability checking.
+  nextcloud:
+    image: nextcloud:latest
+    container_name: task_manager_nextcloud
+    restart: unless-stopped
+    environment:
+      POSTGRES_HOST: nextcloud_db
+      POSTGRES_DB: nextcloud
+      POSTGRES_USER: ${NEXTCLOUD_DB_USER}
+      POSTGRES_PASSWORD: ${NEXTCLOUD_DB_PASSWORD}
+      NEXTCLOUD_ADMIN_USER: ${NEXTCLOUD_ADMIN_USER}
+      NEXTCLOUD_ADMIN_PASSWORD: ${NEXTCLOUD_ADMIN_PASSWORD}
+      # Trust the reverse proxy
+      NEXTCLOUD_TRUSTED_DOMAINS: ${NEXTCLOUD_TRUSTED_DOMAIN:-localhost}
+    volumes:
+      - nextcloud_data:/var/www/html
+    ports:
+      - "8080:80"
+    depends_on:
+      nextcloud_db:
+        condition: service_healthy
+    networks:
+      - task_manager_network
+    # Health check for Nextcloud readiness
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/status.php"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+  # ===========================================================================
+  # PostgreSQL for Nextcloud
+  # ===========================================================================
+  # Dedicated database for Nextcloud (more reliable than SQLite)
+  nextcloud_db:
+    image: postgres:15
+    container_name: task_manager_nextcloud_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: nextcloud
+      POSTGRES_USER: ${NEXTCLOUD_DB_USER}
+      POSTGRES_PASSWORD: ${NEXTCLOUD_DB_PASSWORD}
+    volumes:
+      - nextcloud_db_data:/var/lib/postgresql/data
+    networks:
+      - task_manager_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${NEXTCLOUD_DB_USER} -d nextcloud"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ===========================================================================
+  # n8n - Workflow Automation
+  # ===========================================================================
+  # Handles automated workflows:
+  # - Task triage and AI categorization
+  # - Intelligent delegation
+  # - Daily risk report generation
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: task_manager_n8n
+    restart: unless-stopped
+    environment:
+      # Basic authentication for n8n UI
+      N8N_BASIC_AUTH_ACTIVE: "true"
+      N8N_BASIC_AUTH_USER: ${N8N_USER}
+      N8N_BASIC_AUTH_PASSWORD: ${N8N_PASSWORD}
+      # Webhook URL for external triggers
+      WEBHOOK_URL: ${N8N_WEBHOOK_URL}
+      # Timezone for scheduled workflows
+      GENERIC_TIMEZONE: ${TIMEZONE}
+      # Database for n8n (uses SQLite by default, stored in volume)
+      DB_TYPE: sqlite
+      # Execution settings
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: 168
+    volumes:
+      - n8n_data:/home/node/.n8n
+    ports:
+      - "5678:5678"
+    networks:
+      - task_manager_network
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:5678/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ===========================================================================
+  # API Gateway - Node.js/Express
+  # ===========================================================================
+  # REST API for all task management operations.
+  # Integrates with Claude AI for intelligent processing.
+  api_gateway:
+    build: ./api
+    container_name: task_manager_api
+    restart: unless-stopped
+    environment:
+      # Node environment
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: 3000
+      # MongoDB connection
+      MONGODB_URI: mongodb://${MONGO_ROOT_USER}:${MONGO_ROOT_PASSWORD}@mongodb:27017/task_manager?authSource=admin
+      # Claude AI API
+      CLAUDE_API_KEY: ${CLAUDE_API_KEY}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-4-20250514}
+      # Nextcloud CalDAV connection
+      NEXTCLOUD_URL: http://nextcloud:80
+      NEXTCLOUD_USERNAME: ${NEXTCLOUD_ADMIN_USER}
+      NEXTCLOUD_PASSWORD: ${NEXTCLOUD_ADMIN_PASSWORD}
+      # API security
+      API_KEY: ${API_KEY}
+      # Rate limiting
+      RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-900000}
+      RATE_LIMIT_MAX_REQUESTS: ${RATE_LIMIT_MAX_REQUESTS:-100}
+    ports:
+      - "3000:3000"
+    networks:
+      - task_manager_network
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      nextcloud:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+# =============================================================================
+# Volumes - Persistent Data Storage
+# =============================================================================
+volumes:
+  # MongoDB data - all task and team data
+  mongodb_data:
+    name: task_manager_mongodb_data
+  # Nextcloud application data
+  nextcloud_data:
+    name: task_manager_nextcloud_data
+  # Nextcloud PostgreSQL data
+  nextcloud_db_data:
+    name: task_manager_nextcloud_db_data
+  # n8n workflows and execution data
+  n8n_data:
+    name: task_manager_n8n_data
+
+# =============================================================================
+# Networks - Service Communication
+# =============================================================================
+networks:
+  task_manager_network:
+    name: task_manager_network
+    driver: bridge
+

@@ -1,0 +1,323 @@
+{
+  "name": "New Task Webhook Handler",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "new-task",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "New Task Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1.1,
+      "position": [240, 300],
+      "webhookId": "new-task-webhook"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://api_gateway:3000/api/webhooks/task-created",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "forward-to-api",
+      "name": "Forward to API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.success }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "check-processing",
+      "name": "Task Processed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.task?.category }}",
+              "operation": "equals",
+              "value2": "simple"
+            }
+          ]
+        }
+      },
+      "id": "check-category",
+      "name": "Is Simple Task?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [900, 240]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://api_gateway:3000/api/tasks/{{ $json.taskId }}/process",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"attemptCompletion\": true\n}",
+        "options": {}
+      },
+      "id": "attempt-completion",
+      "name": "Attempt AI Completion",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1120, 180]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://api_gateway:3000/api/schedule/delegate",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"taskId\": \"{{ $json.taskId }}\",\n  \"autoAssign\": false,\n  \"useAI\": true\n}",
+        "options": {}
+      },
+      "id": "recommend-delegation",
+      "name": "Get Delegation Recommendation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1120, 320]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "status",
+              "value": "error"
+            },
+            {
+              "name": "message",
+              "value": "={{ $json.error || 'Task processing failed' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "handle-error",
+      "name": "Handle Error",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.2,
+      "position": [900, 420]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "taskId",
+              "value": "={{ $('Forward to API').item.json.taskId }}"
+            },
+            {
+              "name": "taskTitle",
+              "value": "={{ $('Forward to API').item.json.task?.title }}"
+            },
+            {
+              "name": "category",
+              "value": "={{ $('Forward to API').item.json.task?.category }}"
+            },
+            {
+              "name": "status",
+              "value": "processed"
+            },
+            {
+              "name": "completionAttempted",
+              "value": "={{ $json.completionResult ? 'yes' : 'no' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "final-summary-simple",
+      "name": "Summary (Simple)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.2,
+      "position": [1340, 180]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "taskId",
+              "value": "={{ $('Forward to API').item.json.taskId }}"
+            },
+            {
+              "name": "taskTitle",
+              "value": "={{ $('Forward to API').item.json.task?.title }}"
+            },
+            {
+              "name": "category",
+              "value": "={{ $('Forward to API').item.json.task?.category }}"
+            },
+            {
+              "name": "status",
+              "value": "awaiting_assignment"
+            },
+            {
+              "name": "recommendedAssignee",
+              "value": "={{ $json.recommendation?.recommendedMemberId || 'none' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "final-summary-complex",
+      "name": "Summary (Complex)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.2,
+      "position": [1340, 320]
+    }
+  ],
+  "connections": {
+    "New Task Webhook": {
+      "main": [
+        [
+          {
+            "node": "Forward to API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Forward to API": {
+      "main": [
+        [
+          {
+            "node": "Task Processed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Task Processed?": {
+      "main": [
+        [
+          {
+            "node": "Is Simple Task?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Simple Task?": {
+      "main": [
+        [
+          {
+            "node": "Attempt AI Completion",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Delegation Recommendation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attempt AI Completion": {
+      "main": [
+        [
+          {
+            "node": "Summary (Simple)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Delegation Recommendation": {
+      "main": [
+        [
+          {
+            "node": "Summary (Complex)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "task-management"
+    },
+    {
+      "name": "webhook"
+    },
+    {
+      "name": "realtime"
+    }
+  ],
+  "triggerCount": 0,
+  "meta": {
+    "templateId": "new-task-webhook"
+  }
+}
+

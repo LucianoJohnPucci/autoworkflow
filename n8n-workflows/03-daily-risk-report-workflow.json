@@ -1,0 +1,304 @@
+{
+  "name": "Daily Risk Report Generation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 17 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Daily at 5 PM (Weekdays)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://api_gateway:3000/api/webhooks/scheduled",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"trigger\": \"daily_report\",\n  \"schedule\": \"daily_5pm\"\n}",
+        "options": {}
+      },
+      "id": "generate-report",
+      "name": "Generate Risk Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.success }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "check-success",
+      "name": "Report Generated?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.result?.atRiskCount || 0 }}",
+              "operation": "larger",
+              "value2": 0
+            }
+          ]
+        }
+      },
+      "id": "check-risks",
+      "name": "Any At-Risk Tasks?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [900, 240]
+    },
+    {
+      "parameters": {
+        "values": {
+          "number": [
+            {
+              "name": "atRiskCount",
+              "value": "={{ $json.result.atRiskCount }}"
+            },
+            {
+              "name": "riskScore",
+              "value": "={{ $json.result.riskScore }}"
+            }
+          ],
+          "string": [
+            {
+              "name": "reportId",
+              "value": "={{ $json.result.reportId }}"
+            },
+            {
+              "name": "status",
+              "value": "risks_detected"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "prepare-alert",
+      "name": "Prepare Alert Data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.2,
+      "position": [1120, 180]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "status",
+              "value": "no_risks"
+            },
+            {
+              "name": "message",
+              "value": "Daily report generated. No at-risk tasks found."
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "no-risks",
+      "name": "No Risks Found",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.2,
+      "position": [1120, 320]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "status",
+              "value": "error"
+            },
+            {
+              "name": "error",
+              "value": "={{ $json.error || 'Report generation failed' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "report-error",
+      "name": "Report Error",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.2,
+      "position": [900, 400]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://api_gateway:3000/api/reports/daily-risk",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.API_KEY }}"
+            }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "expand",
+              "value": "tasks"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "get-full-report",
+      "name": "Get Full Report Details",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1340, 180]
+    },
+    {
+      "parameters": {
+        "content": "# Daily Risk Report - {{ $now.format('yyyy-MM-dd') }}\n\n## Summary\n\n**Risk Score:** {{ $json.report?.metrics?.overallRiskScore || 'N/A' }}/100\n\n**At-Risk Tasks:** {{ $json.report?.atRiskTasks?.length || 0 }}\n\n## AI Analysis Summary\n\n{{ $json.report?.summary || 'No summary available' }}\n\n## Suggested Actions\n\n{{ $json.report?.suggestedActions?.join('\\n- ') || 'No actions suggested' }}\n\n---\n\n*Generated at {{ $now.toISO() }}*",
+        "options": {}
+      },
+      "id": "format-report",
+      "name": "Format Report",
+      "type": "n8n-nodes-base.markdown",
+      "typeVersion": 1,
+      "position": [1560, 180]
+    }
+  ],
+  "connections": {
+    "Daily at 5 PM (Weekdays)": {
+      "main": [
+        [
+          {
+            "node": "Generate Risk Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Risk Report": {
+      "main": [
+        [
+          {
+            "node": "Report Generated?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report Generated?": {
+      "main": [
+        [
+          {
+            "node": "Any At-Risk Tasks?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any At-Risk Tasks?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Alert Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Risks Found",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Alert Data": {
+      "main": [
+        [
+          {
+            "node": "Get Full Report Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Full Report Details": {
+      "main": [
+        [
+          {
+            "node": "Format Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "task-management"
+    },
+    {
+      "name": "reporting"
+    },
+    {
+      "name": "daily"
+    }
+  ],
+  "triggerCount": 0,
+  "meta": {
+    "templateId": "daily-risk-report"
+  }
+}
+
